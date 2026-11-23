@@ -12,9 +12,7 @@ class Settings(BaseSettings):
     bot_token: str = ""
 
     # Database
-    database_url: str = (
-        "postgresql+asyncpg://botuser:botpass@localhost:5432/filebot"
-    )
+    database_url: str = "sqlite+aiosqlite:///filebot.db"
 
     # Admin Telegram user IDs (comma-separated string → list[int])
     admin_ids: str = ""

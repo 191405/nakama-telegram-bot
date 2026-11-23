@@ -98,13 +98,25 @@ async def cmd_start(message: Message, session: AsyncSession, bot: Bot) -> None:
                         "animation": bot.send_animation,
                     }.get(f.file_type, bot.send_document)
 
-                    sent_msg = await send_method(
-                        chat_id=user.id,
-                        **{f.file_type if f.file_type != "document" else "document": f.file_id},
-                        caption=caption,
-                        reply_markup=markup,
-                        parse_mode="HTML",
-                    )
+                    if f.file_id.startswith("mtproto_channel_") and f.channel_message_id and settings.storage_channel:
+                        raw_ch = settings.storage_channel.strip()
+                        storage_chat: int | str = int(raw_ch) if raw_ch.lstrip("-").isdigit() else raw_ch
+                        sent_msg = await bot.copy_message(
+                            chat_id=user.id,
+                            from_chat_id=storage_chat,
+                            message_id=f.channel_message_id,
+                            caption=caption,
+                            reply_markup=markup,
+                            parse_mode="HTML",
+                        )
+                    else:
+                        sent_msg = await send_method(
+                            chat_id=user.id,
+                            **{f.file_type if f.file_type != "document" else "document": f.file_id},
+                            caption=caption,
+                            reply_markup=markup,
+                            parse_mode="HTML",
+                        )
 
                     if settings.auto_delete_minutes > 0:
                         notice_msg = await bot.send_message(

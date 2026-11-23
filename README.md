@@ -1,3 +1,13 @@
+---
+title: Nakama Network
+emoji: 🎬
+colorFrom: red
+colorTo: blue
+sdk: docker
+app_port: 7860
+fullWidth: true
+---
+
 # Nakama Network — Telegram Anime Bot & Web Streaming Platform
 
 A production-grade anime archiving and web streaming platform backed by Telegram's cloud storage. Includes an automated Telegram bot, an AniList-enriched web streaming platform (inspired by Animepahe & Lucifer Donghua), and an MTProto byte-range streaming gateway capable of playing high-bitrate anime releases directly in browser HTML5 players.
@@ -141,6 +151,25 @@ Windows users can also run:
 ```bat
 deploy_fly.bat
 ```
+
+### Option C: Hugging Face Spaces (Free 24/7 Docker Cloud — No Credit Card)
+
+Hugging Face Spaces provides free container hosting (`2 vCPU / 16 GB RAM`) with no credit card required:
+
+1. Create a new Space at [huggingface.co/new-space](https://huggingface.co/new-space) using the **Docker** SDK (blank template).
+2. Add your secrets in **Settings → Variables and secrets**:
+   - `BOT_TOKEN`
+   - `ADMIN_IDS`
+   - `STORAGE_CHANNEL`
+   - `TELEGRAM_API_ID`
+   - `TELEGRAM_API_HASH`
+   - `ADMIN_PANEL_SECRET`
+3. Push this repository directly to your Hugging Face Space remote (or sync from GitHub):
+   ```bash
+   git remote add hf https://huggingface.co/spaces/<YOUR_USERNAME>/<YOUR_SPACE_NAME>
+   git push hf main
+   ```
+4. The container automatically boots on port `7860`, initializes the database from `bot/db/seed_catalog.json` + the Telegram storage channel, and runs both the Web Gateway and Telegram Bot 24/7.
 
 ---
 

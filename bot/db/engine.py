@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
-from sqlalchemy import event, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -142,6 +143,44 @@ async def init_db() -> None:
             except Exception:
                 logger.exception("Schema migration '%s' failed", name)
                 raise
+
+    # Seed baseline catalog from bot/db/seed_catalog.json if present
+    seed_path = Path(__file__).resolve().parent / "seed_catalog.json"
+    if seed_path.exists():
+        from bot.db.models import File
+
+        try:
+            seed_items = json.loads(seed_path.read_text(encoding="utf-8"))
+            async with async_session() as session:
+                rows = (await session.execute(select(File.id, File.file_id))).all()
+                existing_ids = {r[0] for r in rows}
+                existing_fids = {r[1] for r in rows}
+                added = 0
+                for item in seed_items:
+                    fid = item.get("file_id")
+                    if not fid or fid in existing_fids:
+                        continue
+                    kwargs = dict(
+                        file_name=item["file_name"],
+                        caption=item.get("caption"),
+                        file_id=fid,
+                        file_unique_id=item["file_unique_id"],
+                        file_type=item.get("file_type", "document"),
+                        file_size=item.get("file_size", 0),
+                        download_count=item.get("download_count", 0),
+                        channel_message_id=item.get("channel_message_id"),
+                    )
+                    if item.get("id") and item["id"] not in existing_ids:
+                        kwargs["id"] = item["id"]
+                        existing_ids.add(item["id"])
+                    session.add(File(**kwargs))
+                    existing_fids.add(fid)
+                    added += 1
+                if added:
+                    await session.commit()
+                    logger.info("Loaded %d seed file(s) from %s.", added, seed_path.name)
+        except Exception as exc:
+            logger.warning("Failed loading seed catalog: %s", exc)
 
 
 async def close_db() -> None:

@@ -768,6 +768,91 @@ async def handle_spa_fallback(request: web.Request) -> web.StreamResponse:
 # --- App Factory --------------------------------------------------------------
 
 
+async def _recover_vault_from_channel(app: web.Application) -> None:
+    """Recover any missing files from the Telegram storage channel on startup."""
+    telethon_client: TelegramClient | None = app.get("telethon_client")
+    storage_entity = app.get("storage_entity")
+    if not telethon_client or not storage_entity:
+        return
+
+    try:
+        async with async_session() as session:
+            rows = (
+                await session.execute(select(File.channel_message_id, File.file_id))
+            ).all()
+        known_channel_msg_ids = {r[0] for r in rows if r[0] is not None}
+        known_file_ids = {r[1] for r in rows if r[1]}
+
+        start_id = max(known_channel_msg_ids, default=0) + 1
+        end_id = start_id + 200
+        recovered = 0
+
+        for batch_start in range(start_id, end_id, 50):
+            batch_ids = list(range(batch_start, min(batch_start + 50, end_id)))
+            msgs = await telethon_client.get_messages(storage_entity, ids=batch_ids)
+            if not msgs or all(m is None for m in msgs):
+                break
+
+            async with async_session() as session:
+                batch_added = 0
+                for msg in msgs:
+                    if not msg or not getattr(msg, "media", None) or not getattr(msg, "file", None):
+                        continue
+                    if msg.id in known_channel_msg_ids:
+                        continue
+
+                    raw_text = msg.raw_text or ""
+                    parsed_fid = None
+                    parsed_uid = None
+                    header_name = None
+
+                    for line in raw_text.splitlines():
+                        line_s = line.strip()
+                        if line_s.startswith("FID:"):
+                            parsed_fid = line_s[4:].strip()
+                        elif line_s.startswith("UID:"):
+                            parsed_uid = line_s[4:].strip()
+                        elif line_s.startswith("Nakama Vault #") and "|" in line_s:
+                            header_name = line_s.split("|", 1)[1].strip()
+
+                    first_line = raw_text.splitlines()[0].strip() if raw_text.strip() else ""
+                    file_name = (
+                        header_name
+                        or getattr(msg.file, "name", None)
+                        or first_line
+                        or f"Anime_Episode_{msg.id}.mkv"
+                    )
+                    file_id = parsed_fid or f"mtproto_channel_{msg.id}"
+                    file_unique_id = parsed_uid or f"mtproto_uid_{msg.id}"
+                    file_size = getattr(msg.file, "size", None) or 0
+
+                    if file_id in known_file_ids:
+                        continue
+
+                    session.add(
+                        File(
+                            file_name=file_name[:500],
+                            file_id=file_id[:255],
+                            file_unique_id=file_unique_id[:255],
+                            file_type="document",
+                            file_size=file_size,
+                            channel_message_id=msg.id,
+                        )
+                    )
+                    known_channel_msg_ids.add(msg.id)
+                    known_file_ids.add(file_id)
+                    batch_added += 1
+                    recovered += 1
+
+                if batch_added:
+                    await session.commit()
+
+        if recovered:
+            logger.info("Recovered %d file(s) from Telegram storage channel.", recovered)
+    except Exception as e:
+        logger.warning("Startup storage channel recovery warning: %s", e)
+
+
 async def on_startup(app: web.Application) -> None:
     await init_db()
     logger.info("Database initialized.")
@@ -805,6 +890,7 @@ async def on_startup(app: web.Application) -> None:
             app["storage_entity"] = pool[0]["entity"]
             app["bot"] = Bot(token=settings.bot_token)
             logger.info("Telethon MTProto pool ready (%d client(s)).", len(pool))
+            asyncio.create_task(_recover_vault_from_channel(app))
         except Exception as e:
             logger.error("Failed to connect Telethon MTProto pool: %s", e)
             for entry in pool:
@@ -865,7 +951,7 @@ def create_app() -> web.Application:
 def main() -> None:
     app = create_app()
     host = os.getenv("HOST", "0.0.0.0")
-    port = int(os.getenv("PORT", "8080"))
+    port = int(os.getenv("PORT", "7860"))
     logger.info("Nakama Network streaming server starting on http://%s:%s", host, port)
     web.run_app(app, host=host, port=port, print=None)
 

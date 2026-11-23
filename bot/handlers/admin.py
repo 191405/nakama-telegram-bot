@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.config import settings
 from bot.db import queries
+from bot.db.models import File
 from bot.keyboards.inline import admin_category_select_kb, admin_stats_kb, confirm_delete_kb
 from bot.utils.categories import auto_categorize_file, bulk_auto_categorize
 from bot.utils.channel_poster import broadcast_ongoing_episode
@@ -155,6 +156,39 @@ async def upload_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
 
 
+async def _sync_file_to_storage_channel(
+    bot: Bot | None,
+    session: AsyncSession,
+    f: File,
+) -> None:
+    """Mirror a newly indexed file to the private Telegram storage channel for backup & streaming."""
+    if not bot or f.channel_message_id or not settings.storage_channel:
+        return
+
+    raw_ch = settings.storage_channel.strip()
+    storage_channel_id: int | str = int(raw_ch) if raw_ch.lstrip("-").isdigit() else raw_ch
+    caption = f"Nakama Vault #{f.id} | {f.file_name}\nFID:{f.file_id}\nUID:{f.file_unique_id}"[:1024]
+
+    try:
+        if f.file_type == "video":
+            msg = await bot.send_video(
+                chat_id=storage_channel_id,
+                video=f.file_id,
+                caption=caption,
+            )
+        else:
+            msg = await bot.send_document(
+                chat_id=storage_channel_id,
+                document=f.file_id,
+                caption=caption,
+            )
+        f.channel_message_id = msg.message_id
+        await session.commit()
+        logger.info("Mirrored file #%s to storage channel msg #%s", f.id, msg.message_id)
+    except Exception as exc:
+        logger.warning("Failed to mirror file #%s to storage channel: %s", f.id, exc)
+
+
 async def _save_uploaded_file(
     message: Message,
     state: FSMContext,
@@ -188,6 +222,8 @@ async def _save_uploaded_file(
         uploaded_by=file_info["uploaded_by"],
         category_id=init_cat_id,
     )
+
+    await _sync_file_to_storage_channel(message.bot, session, f)
 
     await state.clear()
 
@@ -311,6 +347,8 @@ async def batch_receive_file(
             category_id=category_id,
             caption=file_info.get("caption"),
         )
+
+        await _sync_file_to_storage_channel(message.bot, session, f)
 
         cat_label = ""
         if category_id is None:
@@ -706,6 +744,8 @@ async def admin_drop_media_handler(message: Message, session: AsyncSession) -> N
         category_id=None,
         caption=file_info.get("caption"),
     )
+
+    await _sync_file_to_storage_channel(message.bot, session, f)
 
     # Auto-categorize via AniList
     cat = await auto_categorize_file(session, f)
